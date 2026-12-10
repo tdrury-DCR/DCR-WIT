@@ -60,12 +60,12 @@ PROCESS_DATA <- function(file, rawdatafolder, filename.db, probe = NULL, ImportT
   schema <- "Quabbin"
   tz <- "America/New_York"
   pool <- dbPool(odbc::odbc(), dsn = dsn, uid = dsn, pwd = config[["DB Connection PW"]], timezone = tz)
-  
+
 
   ### Source WIT QC TEST
   source("src/Functions/WITQCTEST.R", local = T)
-  
-  
+
+
   #################################
   #  START REFORMATTING THE DATA  #
   #################################
@@ -146,8 +146,8 @@ PROCESS_DATA <- function(file, rawdatafolder, filename.db, probe = NULL, ImportT
   df.wq$DateTimeET <- as.POSIXct(paste(as.Date(df.wq$SampleDate, format = "%Y-%m-%d"), df.wq$Time, sep = " "), format = "%Y-%m-%d %H:%M", tz = "America/New_York", usetz = T)
 
   # Import Staff
-  ImportStaff <-  username
-  
+  ImportStaff <- username
+
   # Fix other data types
   df.wq$EDEP_Confirm <- as.character(df.wq$EDEP_Confirm)
   df.wq$EDEP_MW_Confirm <- as.character(df.wq$EDEP_Confirm)
@@ -173,23 +173,25 @@ PROCESS_DATA <- function(file, rawdatafolder, filename.db, probe = NULL, ImportT
     df.wq$DateTimeAnalyzedET <- as_datetime(df.wq$DateTimeAnalyzedET)
   }
 
-  ##Save MISC dataset
+  ## Save MISC dataset
   df.misc <- df.wq %>% slice(which(grepl("Sample Address", df.wq$Parameter, fixed = TRUE)))
-  
+
   ### Fix the Parameter names ####  - change from MWRA name to ParameterName
   params <- dbReadTable(pool, Id(schema = "Wachusett", table = "tblParameters"))
   df.wq$Parameter <- params$ParameterName[match(df.wq$Parameter, params$ParameterMWRAName)]
 
   # Fix dissolved silica
-  df.wq <- df.wq %>% mutate(Parameter = case_when(grepl("Dissolved",ReportedName) & Parameter == "Total Silica" ~ "Dissolved Silica",
-                                                  TRUE ~ Parameter))
-  
+  df.wq <- df.wq %>% mutate(Parameter = case_when(
+    grepl("Dissolved", ReportedName) & Parameter == "Total Silica" ~ "Dissolved Silica",
+    TRUE ~ Parameter
+  ))
+
   # Filter out dissolved Na (it's being accidentally sent to us with dissolved silica)
-  
-  df.wq <- df.wq %>% filter(!(Parameter == "Sodium" & grepl("Dissolved",ReportedName)))
+
+  df.wq <- df.wq %>% filter(!(Parameter == "Sodium" & grepl("Dissolved", ReportedName)))
 
   ### Remove records with missing elements/unneeded data ####
-  
+
   # Delete possible Sample Address rows (Associated with MISC Sample Locations):
   df.wq <- df.wq %>% # Filter out any sample with no results (There shouldn't be, but they do get included sometimes)
     filter(
@@ -197,7 +199,7 @@ PROCESS_DATA <- function(file, rawdatafolder, filename.db, probe = NULL, ImportT
       !is.na(ResultReported)
     )
 
-  
+
   df.wq <- df.wq %>% slice(which(!grepl("Sample Address", df.wq$Parameter, fixed = TRUE)))
   df.wq <- df.wq %>% slice(which(!grepl("(DEP)", df.wq$Parameter, fixed = TRUE))) # Filter out rows where Parameter contains  "(DEP)"
   df.wq <- df.wq %>% slice(which(!grepl("X", df.wq$Status, fixed = TRUE))) # Filter out records where Status is X
@@ -206,33 +208,33 @@ PROCESS_DATA <- function(file, rawdatafolder, filename.db, probe = NULL, ImportT
   df.wq$Location %<>%
     gsub("QUABBINT-", "", .) %>%
     gsub("QUABBIN-", "", .) %>%
-    gsub("109X","109-X", .) %>%
-    gsub("21A1","211A-1", .) %>%
-    gsub("21BX","211B-X", .) %>%
-    gsub("26E1","216E-1", .) %>%
-    gsub("26IX","216I-X", .) %>%
-    gsub("26N1","216N-1", .) %>%
-    gsub("217X","217-X", .) %>%
-    gsub("109X","109-X", .)
-    
-    
+    gsub("109X", "109-X", .) %>%
+    gsub("21A1", "211A-1", .) %>%
+    gsub("21BX", "211B-X", .) %>%
+    gsub("26E1", "216E-1", .) %>%
+    gsub("26IX", "216I-X", .) %>%
+    gsub("26N1", "216N-1", .) %>%
+    gsub("217X", "217-X", .) %>%
+    gsub("109X", "109-X", .)
+
+
   # Fix units
   df.wq$Units %<>%
     gsub("CFU/100ML", "CFU/100 mL", .) %>%
     gsub("CFU/100 ML", "CFU/100 mL", .) %>%
     gsub("^f$", "ft", ., ignore.case = FALSE)
-    
-  
-  ########################################################################.
+
+
+  ######################################################################## .
   ###                          Check for locations not in database    ####
-  ########################################################################.
-  
+  ######################################################################## .
+
   # Bring in locations table
   db_locations <- na.omit(dbGetQuery(pool, glue("SELECT [LocationMWRA] FROM [{schema}].[tblLocations]")))
   new_locs <- setdiff(
     df.wq %>%
-      filter(!Location %in% c("FIELD_QC_DUP", "FIELD_QC_FDUP","FIELD-QC-DUP","FIELD-QC-FDUP", "MISC")) %>% .$Location,
-    db_locations$LocationMWRA 
+      filter(!Location %in% c("FIELD_QC_DUP", "FIELD_QC_FDUP", "FIELD-QC-DUP", "FIELD-QC-FDUP", "MISC", "FIELD-QC-FBLK")) %>% .$Location,
+    db_locations$LocationMWRA
   )
   if (length(new_locs) > 0) {
     stop(paste0(
@@ -356,86 +358,98 @@ Eliminate all duplicates before proceeding.",
   df.wq$FlagCode <- mapply(FLAG, x) %>% as.numeric()
 
   ### Flagging Duplicates ####
-  
+
   # Get duplicates
-  dups <- df.wq %>% filter(Location %in% c("QRD1","WRD1")) %>%
+  dups <- df.wq %>%
+    filter(Location %in% c("QRD1", "WRD1")) %>%
     rename(Duplicate = Location) %>%
     mutate(Date = as.Date(DateTimeET))
-  
+
   # Get table to find which sites duplicates match with, needed for blanks too, so can't be under next If()
   dup_df <- dbReadTable(pool, Id(schema = schema, table = "tbl_Field_QC"))
-  
+
   # Only proceed if there are duplicates
-  if(nrow(dups)>0) {
-    
+  if (nrow(dups) > 0) {
     dup_df_rename <- dup_df %>% rename(Duplicate = Dup_Blank_code)
-    
+
     # Create temporary dataframe to match regular samples with dups
-    dups <- inner_join(dups, dup_df_rename, by=c("Date","Duplicate")) %>% 
-      rename(Location = MWRA_Location,
-             UniqueID_QC = UniqueID) %>%
+    dups <- inner_join(dups, dup_df_rename, by = c("Date", "Duplicate")) %>%
+      rename(
+        Location = MWRA_Location,
+        UniqueID_QC = UniqueID
+      ) %>%
       select(Date, Duplicate, Location, Parameter, Units, FinalResult, UniqueID_QC)
-    
+
     # Add date to df.wq which follows through the whole code
     df.wq.date <- df.wq %>% mutate(Date = as.Date(DateTimeET))
-    
+
     # Combine the duplicate dataframe with the full dataframe
-    dups_combined <- inner_join(dups, df.wq.date, by=c("Date","Location","Parameter","Units")) %>%
-      rename(TribResult = "FinalResult.y",
-             DupResult = "FinalResult.x")
-    
+    dups_combined <- inner_join(dups, df.wq.date, by = c("Date", "Location", "Parameter", "Units")) %>%
+      rename(
+        TribResult = "FinalResult.y",
+        DupResult = "FinalResult.x"
+      )
+
     ### Calculating RPD for bacteria dups and whether it passes. Uses BACT_DUP_TEST function from WITQCTEST.R
-    bact_dups <- dups_combined %>% 
+    bact_dups <- dups_combined %>%
       filter(Parameter == "E. coli") %>%
-      mutate(Log10DupResult = log10(DupResult),
-             Log10TribResult = log10(TribResult),
-             RPD = round(((abs(Log10TribResult-Log10DupResult)/((Log10TribResult+Log10DupResult)/2))*100),digits=1),
-             Pass = BACT_DUP_TEST(TribResult, DupResult, RPD))
-    
+      mutate(
+        Log10DupResult = log10(DupResult),
+        Log10TribResult = log10(TribResult),
+        RPD = round(((abs(Log10TribResult - Log10DupResult) / ((Log10TribResult + Log10DupResult) / 2)) * 100), digits = 1),
+        Pass = BACT_DUP_TEST(TribResult, DupResult, RPD)
+      )
+
     ### Calculating RPD for non-bacteria dups and whether they pass
-    dups_other <- dups_combined %>% 
-      filter(!Parameter %in% c("E. coli", "Dissolved Oxygen", "Water Temperature","Oxygen Saturation")) %>%
-      mutate(RPD = round(((abs(TribResult-DupResult)/((TribResult+DupResult)/2))*100),digits=1),
-             Pass = if_else(RPD>30, "FAIL","PASS"))
-    
+    dups_other <- dups_combined %>%
+      filter(!Parameter %in% c("E. coli", "Dissolved Oxygen", "Water Temperature", "Oxygen Saturation")) %>%
+      mutate(
+        RPD = round(((abs(TribResult - DupResult) / ((TribResult + DupResult) / 2)) * 100), digits = 1),
+        Pass = if_else(RPD > 30, "FAIL", "PASS")
+      )
+
     ### Combine dataframes once Pass/Fail determined
     dups_all <- bind_rows(bact_dups, dups_other)
-    
+
     ### Filter out only the fails
-    dups_fail <- filter(dups_all, Pass == "FAIL") 
+    dups_fail <- filter(dups_all, Pass == "FAIL")
     if (nrow(dups_fail > 0)) {
       ## Get UniqueIDs of the failed dups
       failed_dups <- dups_fail$UniqueID_QC
-      
+
       ## Create unique identifer with Parameter and Date to help match with other samples collected that day
-      dups_fail <- dups_fail %>% dplyr::select(Parameter, Date) %>%
-        mutate(ParameterDate = paste0(Parameter,"_",Date))
-      
+      dups_fail <- dups_fail %>%
+        dplyr::select(Parameter, Date) %>%
+        mutate(ParameterDate = paste0(Parameter, "_", Date))
+
       ## Only keep unique Parameter/Date combos
       dups_fail_param_date <- unique(dups_fail$ParameterDate)
-      
+
       ## Flag failed dups with 129
       ## Flag samples on same date with same parameter as failed dup as 127
-      df.wq <- df.wq %>% 
-        rowwise() %>% 
-        mutate(Date = as.Date(DateTimeET),
-               ParameterDate = paste0(Parameter,"_",Date),
-               DupFlags = ifelse(!Location %in% c("QRD1","WRD1") & (ParameterDate %in% dups_fail_param_date), 127, 
-                                 ifelse(UniqueID %in% failed_dups, 129, NA)))
+      df.wq <- df.wq %>%
+        rowwise() %>%
+        mutate(
+          Date = as.Date(DateTimeET),
+          ParameterDate = paste0(Parameter, "_", Date),
+          DupFlags = ifelse(!Location %in% c("QRD1", "WRD1") & (ParameterDate %in% dups_fail_param_date), 127,
+            ifelse(UniqueID %in% failed_dups, 129, NA)
+          )
+        )
     } else {
       print("There were no failed duplicates to flag")
-      df.wq <- df.wq %>% 
-        mutate(Date = as.Date(DateTimeET),
-               ParameterDate = paste0(Parameter,"_",Date))
+      df.wq <- df.wq %>%
+        mutate(
+          Date = as.Date(DateTimeET),
+          ParameterDate = paste0(Parameter, "_", Date)
+        )
     }
-    
   } else {
-    
     # If no duplicates in dataset, DupFlags column is empty
-    df.wq <- df.wq %>% 
+    df.wq <- df.wq %>%
       mutate(DupFlags = NA_integer_)
   }
-  
+
   ### Storm SampleN (numeric) ####
   df.wq$StormSampleN <- NA_character_
 
@@ -498,16 +512,18 @@ Eliminate all duplicates before proceeding.",
   }
   df.wq$ID <- setIDs()
 
-  
+
   ### Add IDs to matching MISC data
-  if(nrow(df.misc)>0){
-  df.wq_IDS_misc <- df.wq %>% filter(SampleNumber %in% c(df.misc$SampleNumber)) %>% dplyr::select(SampleNumber, ID)
-  df.misc <- left_join(df.misc, df.wq_IDS_misc, by="SampleNumber") %>% 
-    dplyr::select(-Location) %>%
-    mutate(TableName = "tblMWRAResults") %>% 
-    rename("Location" = ResultReported, "RecordNumber" = ID, "Sampler" = SampledBy) %>%
-    select(Location, DateTimeET, TableName, RecordNumber, Sampler) %>%
-    arrange(DateTimeET)
+  if (nrow(df.misc) > 0) {
+    df.wq_IDS_misc <- df.wq %>%
+      filter(SampleNumber %in% c(df.misc$SampleNumber)) %>%
+      dplyr::select(SampleNumber, ID)
+    df.misc <- left_join(df.misc, df.wq_IDS_misc, by = "SampleNumber") %>%
+      dplyr::select(-Location) %>%
+      mutate(TableName = "tblMWRAResults") %>%
+      rename("Location" = ResultReported, "RecordNumber" = ID, "Sampler" = SampledBy) %>%
+      select(Location, DateTimeET, TableName, RecordNumber, Sampler) %>%
+      arrange(DateTimeET)
   }
   ### Flags ####
 
@@ -522,21 +538,23 @@ Eliminate all duplicates before proceeding.",
       df.flags.censored <- as.data.frame(NULL)
     }
 
-    ##Dup flags
-    if(all(is.na(df.wq$DupFlags)) == FALSE){ # Condition returns FALSE if there is at least 1 non-NA value, if so proceed
+    ## Dup flags
+    if (all(is.na(df.wq$DupFlags)) == FALSE) { # Condition returns FALSE if there is at least 1 non-NA value, if so proceed
       # Split the flags into a separate df and assign new ID
-      df.flags.dup <- as.data.frame(select(df.wq, c("ID","DupFlags"))) %>%
-        rename("SampleID" = ID,
-               "FlagCode" = DupFlags) %>%
+      df.flags.dup <- as.data.frame(select(df.wq, c("ID", "DupFlags"))) %>%
+        rename(
+          "SampleID" = ID,
+          "FlagCode" = DupFlags
+        ) %>%
         drop_na()
     } else {
       df.flags.dup <- as.data.frame(NULL)
     }
-    
+
     # Combine all flag dataframes (if one is empty, it'll be a blank dataframe that will not add a new row)
     df.flags <- bind_rows(df.flags.censored, df.flags.dup)
-  
-    
+
+
     if (nrow(df.flags) > 0) {
       query.flags <- dbGetQuery(pool, glue("SELECT max(ID) FROM [{schema}].[{ImportFlagTable}]"))
       # Get current max ID
@@ -565,7 +583,6 @@ Eliminate all duplicates before proceeding.",
   df.flags <- setFlagIDs()
 
 
-  
   ##############################################################################################################################
   # Reformatting 2
   ##############################################################################################################################
@@ -585,11 +602,13 @@ Eliminate all duplicates before proceeding.",
 
   ### QC Test ####
   source("src/Functions/WITQCTEST.R", local = T)
-  
-  qc_message <- QCCHECK( df.qccheck = df.wq, 
-                         file = file, 
-                         ImportTable = ImportTable,
-                         userlocation = userlocation)
+
+  qc_message <- QCCHECK(
+    df.qccheck = df.wq,
+    file = file,
+    ImportTable = ImportTable,
+    userlocation = userlocation
+  )
   print(qc_message)
 
   # Create a list of the processed datasets
@@ -641,14 +660,14 @@ IMPORT_DATA <- function(df.wq, df.flags = NULL, path, file, filename.db, process
   })
 
   ### Flag data ####
-  if (class(df.flags) == "data.frame"){ # Check and make sure there is flag data to import 
+  if (class(df.flags) == "data.frame") { # Check and make sure there is flag data to import
     poolWithTransaction(pool, function(conn) {
       pool::dbWriteTable(pool, DBI::Id(schema = schema, table = ImportFlagTable), value = df.flags, append = TRUE, row.names = FALSE)
     })
   } else {
     print("There were no flags to import")
   }
-  
+
   #* Close the database pool ----
   poolClose(pool)
   rm(pool)

@@ -131,6 +131,10 @@ PROCESS_DATA <- function(file, rawdatafolder, filename.db, probe = NULL, ImportT
   ## Remove Wachusett data
   df.wq <- df.wq %>% filter(!str_detect(Location, "^WACHUSET"))
 
+  ## Remove Wachusett FIELD-QC-FDUP Staff Gauge Depth data that doesn't start with WACHUSETT
+  df.wq <- df.wq %>% filter(!(str_detect(Location, "FDUP$") & Parameter == "Staff Gauge Depth"))
+
+
   # Any other checks?  Otherwise data is validated, proceed to reformatting...
   ###
 
